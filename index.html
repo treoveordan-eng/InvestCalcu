@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Инвест-калькулятор</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--card:#1c2333;--input:#21262d;--border:#30363d;--accent:#58a6ff;--green:#3fb950;--red:#f85149;--yellow:#d29922;--purple:#bc8cff;--text:#e6edf3;--muted:#8b949e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--border);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:16px;margin:0;color:var(--accent)} #stamp{font-size:11px;color:var(--muted);text-align:right}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;background:var(--panel);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--muted);padding:8px 2px;font-size:11px}
+nav button.on{color:var(--accent)} nav button span{display:block;font-size:20px}
+.card{background:var(--card);border-radius:12px;padding:12px 14px;margin:10px 12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 12px}.grid .card{margin:0}
+.k{color:var(--muted);font-size:11px;letter-spacing:.04em;text-transform:uppercase}.v{font-size:21px;font-weight:700;margin-top:2px}.sub{color:var(--muted);font-size:11px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:3px 0}.row>span:first-child{color:var(--muted)}
+.g{color:var(--green)}.r{color:var(--red)}.y{color:var(--yellow)}.a{color:var(--accent)}.p{color:var(--purple)}.m{color:var(--muted)}
+input,select{width:100%;background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:16px}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 3px}
+.btn{background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:11px 14px;font-size:14px;margin:4px 4px 4px 0}
+.pri{background:var(--accent);color:#0d1117;border:0;font-weight:700}
+.seg{display:flex;margin:10px 12px;background:var(--input);border-radius:10px;overflow:hidden}.seg button{flex:1;padding:10px;border:0;background:none;color:var(--muted);font-size:14px}.seg button.on{background:var(--accent);color:#0d1117;font-weight:700}
+.month{margin:14px 14px 4px;color:var(--yellow);font-weight:700;display:flex;justify-content:space-between}
+.sig{text-align:center;font-size:20px;font-weight:700;padding:10px;border-radius:10px;background:var(--input);margin:12px 0 6px}
+.pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;background:var(--input);color:var(--muted)}
+h3{margin:0 0 6px;font-size:13px;color:#fff}.hint{color:var(--muted);font-size:12px}.empty{padding:40px 24px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><h1>◈ Инвест-калькулятор</h1><div id="stamp"></div></header>
+<main id="view"></main>
+<nav id="nav"></nav>
+<script>
+/* CORE-START — расчётное ядро (порт calc_math.py / calc_analytics.py; без DOM, проверяется Node) */
+const DAY = 864e5;
+const num = (x, d = 0) => { if (typeof x === "number") return x; const s = String(x ?? "").replace(/[\s\u00a0%]/g, "").replace(",", "."); const v = parseFloat(s); return s === "" || isNaN(v) ? d : v; };
+const U = (y, m, d) => new Date(Date.UTC(y, m, d));
+function parseDate(s) { if (s instanceof Date) return s; const m = String(s || "").trim().match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/); if (!m) { const k = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return k ? U(+k[1], +k[2] - 1, +k[3]) : null; } const d = U(+m[3], +m[2] - 1, +m[1]); return d.getUTCMonth() === +m[2] - 1 ? d : null; }
+const p2 = n => String(n).padStart(2, "0");
+const fmtDate = d => d ? `${p2(d.getUTCDate())}.${p2(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}` : "";
+const todayUTC = () => { const t = new Date(); return U(t.getFullYear(), t.getMonth(), t.getDate()); };
+const days = (a, b) => Math.round((b - a) / DAY);
+const isLeap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+function addMonths(d, n) { const m = d.getUTCMonth() + n, y = d.getUTCFullYear() + Math.floor(m / 12), mm = ((m % 12) + 12) % 12; return U(y, mm, Math.min(d.getUTCDate(), new Date(Date.UTC(y, mm + 1, 0)).getUTCDate())); }
+function yearFraction(a, b) { if (b <= a) return 0; let t = 0, cur = a; while (cur < b) { const y = cur.getUTCFullYear(), end = new Date(Math.min(b.getTime(), Date.UTC(y + 1, 0, 1))); t += days(cur, end) / (isLeap(y) ? 366 : 365); cur = end; } return t; }
+const round2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+const normTicker = t => String(t || "").replace(/\u00a0/g, " ").trim().toLowerCase().replace(/ё/g, "е").replace(/^размещение\s*[-–—:]?\s*/, "").replace(/\s+/g, " ");
+function calcNkd(nominal, rate, buy, last) { return (!buy || !last || buy <= last) ? 0 : Math.round(nominal * rate * yearFraction(last, buy) * 1e4) / 1e4; }
+function rollCouponDates(last, nxt, ref, ppy = 4) {
+  const step = Math.max(1, Math.floor(12 / Math.max(1, ppy | 0 || 4)));
+  if (!nxt && !last) return [ref, addMonths(ref, step)];
+  if (!nxt) nxt = addMonths(last, step); if (!last) last = addMonths(nxt, -step);
+  if (last <= ref && ref < nxt) return [last, nxt];
+  let k = 0; while (addMonths(nxt, step * k) > ref) k--; while (addMonths(nxt, step * k) <= ref) k++;
+  return [addMonths(nxt, step * (k - 1)), addMonths(nxt, step * k)];
+}
+function couponSchedule(nominal, rate, last, nxt, maturity, buy, ppy = 4, firstAmount = 0) {
+  if (!maturity || !buy || maturity <= buy) return [];
+  const step = Math.max(1, Math.floor(12 / Math.max(1, ppy | 0 || 4)));
+  let [prev, nx] = rollCouponDates(last, nxt, buy, ppy), out = [], k = 0, d = nx, first = true;
+  while (d < maturity) { out.push([d, round2(first && firstAmount > 0 ? firstAmount : nominal * rate * yearFraction(prev, d))]); first = false; prev = d; k++; d = addMonths(nx, step * k); }
+  out.push([maturity, round2(first && firstAmount > 0 ? firstAmount : nominal * rate * yearFraction(prev, maturity))]);
+  return out;
+}
+function xirr(flows) {
+  const fl = flows.filter(f => f[1]); if (fl.length < 2 || !fl.some(f => f[1] < 0) || !fl.some(f => f[1] > 0)) return null;
+  const t0 = Math.min(...fl.map(f => f[0].getTime())), ts = fl.map(f => (f[0].getTime() - t0) / DAY / 365), cs = fl.map(f => f[1]);
+  const f = r => cs.reduce((s, c, i) => s + c / Math.pow(1 + r, ts[i]), 0);
+  let lo = -0.95, hi = 50, flo = f(lo); if (flo * f(hi) > 0) return null;
+  for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2, fm = f(mid); if (flo * fm <= 0) hi = mid; else { lo = mid; flo = fm; } }
+  return (lo + hi) / 2;
+}
+function trafficSignal(nkdPct, years, ytm, target) {
+  if (years > 5) return ["☢", "ИНФЛЯЦ. РИСК", "r"]; if (nkdPct > 0.03) return ["⏳", "ЖДИ КУПОНА", "y"];
+  return ytm >= target ? ["✅", "БЕРУ!", "g"] : ["⚠", "ДОРОГО", "y"];
+}
+function bondMetrics(p) {
+  const nominal = p.nominal, rate = p.rate, mat = p.maturity, buy = p.buyDate, price = p.price, qty = Math.max(1, p.qty | 0 || 1);
+  const tax = p.tax || 0, target = p.target || 0, ppy = p.ppy | 0 || 4, method = p.method || "xirr", commU = (p.commission || 0) / qty;
+  const [prev] = rollCouponDates(p.lastCoupon, p.nextCoupon, buy, ppy), nkd = calcNkd(nominal, rate, buy, prev);
+  const unitCost = price + nkd + commU, sched = couponSchedule(nominal, rate, p.lastCoupon, p.nextCoupon, mat, buy, ppy, p.couponAmt || 0);
+  const years = mat && mat > buy ? days(buy, mat) / 365 : 0;
+  const res = { nkd, nkdDays: Math.max(0, days(prev, buy)), unitCost, years, schedule: sched, ytm: 0, ytmNet: 0, xirr: 0, simple: 0, curYield: 0, fair: 0, entry: 0, profitUnit: 0, profitTotal: 0, pi: 0, payback: 0, nkdPct: 0, loss: 0, couponsTotal: 0, ok: false, signal: ["—", "НЕТ ДАННЫХ", "m"] };
+  if (!sched.length || years <= 0 || price <= 0) return res;
+  const gross = sched.reduce((s, c) => s + c[1], 0), net = gross * (1 - tax);
+  const xg = xirr([[buy, -unitCost], ...sched, [mat, nominal]]) || 0, xn = xirr([[buy, -unitCost], ...sched.map(c => [c[0], c[1] * (1 - tax)]), [mat, nominal]]) || 0;
+  const sg = (gross + nominal - price) / (price * years), sn = (net + nominal - price) / (price * years);
+  let ytm, ytmNet, fair;
+  if (method === "simple") { ytm = sg; ytmNet = sn; fair = (gross + nominal) / (1 + target * years); }
+  else { ytm = xg; ytmNet = xn; fair = [...sched, [mat, nominal]].reduce((s, c) => s + c[1] / Math.pow(1 + target, days(buy, c[0]) / 365), 0) - nkd; }
+  const nkdPct = unitCost ? nkd / unitCost : 0, profitU = net + nominal - unitCost;
+  return Object.assign(res, { ytm, ytmNet, xirr: xg, simple: sg, curYield: nominal * rate / price, fair, entry: fair - commU, profitUnit: profitU, profitTotal: profitU * qty, pi: profitU / unitCost, nkdPct, loss: ytm - target, couponsTotal: gross, ok: true, payback: nominal * rate > 0 ? Math.max(0, price - nominal) / (nominal * rate / 12) : 0, signal: trafficSignal(nkdPct, years, ytm, target) });
+}
+function refreshTemplateDates(t, today) {
+  const d = Object.assign({}, t), ppy = num(d.periods, 4) | 0 || 4, last = parseDate(d.last_coupon), nxt = parseDate(d.next_coupon);
+  const [prev, nx] = rollCouponDates(last, nxt, today, ppy);
+  d.purchase_dt = fmtDate(today); d.last_coupon = fmtDate(prev); d.next_coupon = fmtDate(nx);
+  if (!last || !nxt || prev.getTime() !== last.getTime() || nx.getTime() !== nxt.getTime()) d.coupon_amt = (num(d.nominal) * num(d.rate) / 100 * yearFraction(prev, nx)).toFixed(2);
+  return d;
+}
+function paymentRows(assets, list) {
+  const by = {}, disp = {};
+  assets.forEach(a => { const k = normTicker(a.ticker); (by[k] = by[k] || []).push([parseDate(a.buy_date), num(a.qty)]); disp[k] = disp[k] || a.ticker; });
+  return list.map((p, i) => { const d = parseDate(p.date), k = normTicker(p.ticker), amt = num(p.amount); const qty = (by[k] || []).reduce((s, [b, q]) => s + ((!b || !d || d >= b) ? q : 0), 0); return { i, ticker: p.ticker, display: disp[k] || p.ticker, date: d, amount: amt, qty, total: amt * qty, ptype: p.ptype || "Купон", auto: !!p.auto }; });
+}
+function computePortfolio(assets, upcoming, paid, today) {
+  const idx = l => { const o = {}; l.forEach(p => { const d = parseDate(p.date), a = num(p.amount); if (d && a > 0) (o[normTicker(p.ticker)] = o[normTicker(p.ticker)] || []).push([d, a]); }); return o; };
+  const pu = idx(upcoming), pp = idx(paid), rows = [], all = [];
+  assets.forEach((a, i) => {
+    const nt = normTicker(a.ticker), qty = num(a.qty), cost = qty * num(a.price) + num(a.comm) + num(a.nkd), buy = parseDate(a.buy_date), mat = parseDate(a.maturity), nominal = num(a.nominal);
+    let recv = 0, exp = 0, nxt = null; const flows = [];
+    (pp[nt] || []).forEach(([d, amt]) => { if (!buy || d >= buy) { recv += amt * qty; flows.push([d, amt * qty]); } });
+    (pu[nt] || []).forEach(([d, amt]) => { if (!buy || d >= buy) { exp += amt * qty; flows.push([d, amt * qty]); if (d >= today && (!nxt || d < nxt[0])) nxt = [d, amt * qty]; } });
+    const red = (a.type === "Облигация" && nominal > 0 && mat) ? nominal * qty : 0; if (red) flows.push([mat, red]);
+    const profit = red ? recv + exp + red - cost : recv + exp; let x = null;
+    if (red && buy) { const fl = [[buy, -cost], ...flows]; x = xirr(fl); all.push(...fl); }
+    rows.push({ idx: i, ticker: a.ticker, type: a.type, buy, qty, cost, recv, exp, profit, xirr: x, next: nxt, maturity: mat, rate: num(a.rate), flows, red });
+  });
+  const inv = rows.reduce((s, r) => s + r.cost, 0), horizon = addMonths(today, 12); let inc = 0;
+  rows.forEach(r => r.flows.forEach(([d, amt]) => { if (d > today && d <= horizon && !(r.red && r.maturity && d.getTime() === r.maturity.getTime() && Math.abs(amt - r.red) < 1e-9)) inc += amt; }));
+  const nx = rows.filter(r => r.next).sort((a, b) => a.next[0] - b.next[0])[0];
+  return { rows, totals: { invested: inv, recv: rows.reduce((s, r) => s + r.recv, 0), exp: rows.reduce((s, r) => s + r.exp, 0), profit: rows.reduce((s, r) => s + r.profit, 0), xirr: all.length ? xirr(all) : null, perMonth: inc / 12, perDay: inc / 365, next: nx ? [nx.next[0], nx.next[1], nx.ticker] : null } };
+}
+function monthlyForecast(assets, upcoming, today, months = 12) {
+  const start = U(today.getUTCFullYear(), today.getUTCMonth(), 1), out = Array.from({ length: months }, (_, k) => [addMonths(start, k), 0]), key = d => d.getUTCFullYear() * 12 + d.getUTCMonth();
+  paymentRows(assets, upcoming).forEach(r => { if (!r.date) return; const k = key(r.date) - key(start); if (k >= 0 && k < months) out[k][1] += r.total; });
+  return out;
+}
+/* CORE-END */
+
+/* ───────────────────────── интерфейс ───────────────────────── */
+const MONTHS = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"], MS = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
+const KEY = "invc.v1", $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const money = (x, sign) => (sign && x > 0 ? "+" : "") + x.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = x => (x * 100).toFixed(2) + " %", cls = v => v >= 0 ? "g" : "r";
+let DB = load(), tab = localStorage.getItem("invc.tab") || "dash", payMode = "up", payFilter = "", calc = null;
+function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { portfolio: { assets: [] }, payments: { upcoming: [], paid: [] }, templates: {}, generated: "" }; } catch (e) { return { portfolio: { assets: [] }, payments: { upcoming: [], paid: [] }, templates: {}, generated: "" }; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { toast("Не удалось сохранить в память браузера"); } }
+function toast(t) { const e = document.createElement("div"); e.textContent = t; e.style.cssText = "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#161b22;border:1px solid #30363d;padding:10px 16px;border-radius:10px;z-index:9;font-size:14px"; document.body.appendChild(e); setTimeout(() => e.remove(), 2600); }
+const A = () => DB.portfolio.assets || [], UP = () => DB.payments.upcoming || [], PD = () => DB.payments.paid || [];
+const TABS = [["dash", "📊", "Сводка"], ["port", "📁", "Портфель"], ["pay", "💰", "Выплаты"], ["calc", "🧮", "Калькулятор"], ["data", "⚙", "Данные"]];
+function render() {
+  $("#nav").innerHTML = TABS.map(([k, i, t]) => `<button class="${k === tab ? "on" : ""}" onclick="go('${k}')"><span>${i}</span>${t}</button>`).join("");
+  $("#stamp").innerHTML = DB.generated ? `данные от<br>${esc(DB.generated.replace("T", " ").slice(0, 16))}` : "нет данных";
+  $("#view").innerHTML = ({ dash: vDash, port: vPort, pay: vPay, calc: vCalc, data: vData })[tab]();
+  if (tab === "calc") calcUpdate();
+}
+window.go = k => { tab = k; localStorage.setItem("invc.tab", k); render(); window.scrollTo(0, 0); };
+const noData = () => !A().length && tab !== "calc" ? `<div class="empty">Данных пока нет.<br><br>Откройте вкладку «Данные» и загрузите их с компьютера или из файла.</div>` : "";
+
+function vDash() {
+  if (noData()) return noData();
+  const t = todayUTC(), r = computePortfolio(A(), UP(), PD(), t), T = r.totals, fc = monthlyForecast(A(), UP(), t, 12), mx = Math.max(1, ...fc.map(x => x[1]));
+  const bars = fc.map(([d, v], i) => { const h = Math.round(110 * v / mx), x = 6 + i * 29; return `<rect x="${x}" y="${130 - h}" width="22" height="${h}" rx="3" fill="${i ? "#58a6ff" : "#3fb950"}"/>${v > 0 ? `<text x="${x + 11}" y="${124 - h}" font-size="9" fill="#e6edf3" text-anchor="middle">${Math.round(v)}</text>` : ""}<text x="${x + 11}" y="146" font-size="9" fill="#8b949e" text-anchor="middle">${MS[d.getUTCMonth()]}</text>`; }).join("");
+  const next = paymentRows(A(), UP()).filter(p => p.date && p.qty > 0).slice(0, 6);
+  return `<div class="grid">
+  <div class="card"><div class="k">Вложено</div><div class="v">${money(T.invested)}</div><div class="sub">${A().length} позиц.</div></div>
+  <div class="card"><div class="k">Получено</div><div class="v g">${money(T.recv)}</div><div class="sub">за всё время</div></div>
+  <div class="card"><div class="k">Ожидается</div><div class="v a">${money(T.exp)}</div><div class="sub">до погашения</div></div>
+  <div class="card"><div class="k">Прибыль к погашению</div><div class="v ${cls(T.profit)}">${money(T.profit, 1)}</div><div class="sub">${T.invested ? (T.profit / T.invested * 100).toFixed(1) : 0}% к вложенному</div></div>
+  <div class="card"><div class="k">Годовых (XIRR)</div><div class="v a">${T.xirr == null ? "—" : pct(T.xirr)}</div><div class="sub">по датам платежей</div></div>
+  <div class="card"><div class="k">Купонов в месяц</div><div class="v p">${money(T.perMonth)}</div><div class="sub">${T.perDay.toFixed(3)} в день</div></div></div>
+  <div class="card"><div class="k">Ближайшая выплата</div><div class="v">${T.next ? fmtDate(T.next[0]) : "—"}</div><div class="sub">${T.next ? money(T.next[1]) + " BYN • " + esc(T.next[2]) : "нет предстоящих"}</div></div>
+  <div class="card"><h3>Выплаты по месяцам (BYN)</h3><svg viewBox="0 0 360 155" width="100%">${bars}</svg></div>
+  <div class="card"><h3>Ближайшие выплаты</h3>${next.map(p => `<div class="row"><span>${fmtDate(p.date)} • ${esc(p.display)}</span><span>${money(p.total)}</span></div>`).join("") || '<div class="hint">нет</div>'}</div>`;
+}
+function vPort() {
+  if (noData()) return noData();
+  const r = computePortfolio(A(), UP(), PD(), todayUTC());
+  return r.rows.map(x => `<div class="card"><div class="row"><b>${esc(x.ticker)}</b><span class="pill">${x.type === "Облигация" ? "облигация" : "акция"} • ${x.qty} шт.</span></div>
+  <div class="row"><span>Куплено</span><span>${fmtDate(x.buy) || "—"}</span></div>
+  <div class="row"><span>Затраты</span><span>${money(x.cost)}</span></div>
+  <div class="row"><span>Получено</span><span class="g">${money(x.recv)}</span></div>
+  <div class="row"><span>Ожидается</span><span class="a">${money(x.exp)}</span></div>
+  <div class="row"><span>Прибыль к погашению</span><span class="${cls(x.profit)}">${money(x.profit, 1)}</span></div>
+  <div class="row"><span>Годовых</span><span>${x.xirr == null ? "—" : pct(x.xirr)}</span></div>
+  <div class="row"><span>Ставка • погашение</span><span>${x.rate ? x.rate + "%" : "—"} • ${fmtDate(x.maturity) || "—"}</span></div></div>`).join("");
+}
+function vPay() {
+  if (noData()) return noData();
+  const list = payMode === "up" ? UP() : PD(), rows = paymentRows(A(), list).filter(r => r.date && (!payFilter || normTicker(r.ticker) === payFilter)), names = {};
+  UP().concat(PD()).forEach(p => names[normTicker(p.ticker)] = names[normTicker(p.ticker)] || (A().find(a => normTicker(a.ticker) === normTicker(p.ticker)) || p).ticker);
+  rows.sort((a, b) => payMode === "up" ? a.date - b.date : b.date - a.date);
+  let html = `<div class="seg"><button class="${payMode === "up" ? "on" : ""}" onclick="payMode='up';render()">Предстоящие</button><button class="${payMode === "pd" ? "on" : ""}" onclick="payMode='pd';render()">Выплаченные</button></div>
+  <div style="margin:0 12px"><select onchange="payFilter=this.value;render()"><option value="">Все тикеры</option>${Object.entries(names).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<option value="${esc(k)}" ${k === payFilter ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
+  let cur = "", tot = 0, buf = "";
+  const flush = () => { if (cur) html += `<div class="month"><span>${cur}</span><span>${money(tot)}</span></div><div class="card">${buf}</div>`; };
+  rows.forEach(r => { const m = `${MONTHS[r.date.getUTCMonth()]} ${r.date.getUTCFullYear()}`; if (m !== cur) { flush(); cur = m; tot = 0; buf = ""; } tot += r.total; buf += `<div class="row"><span class="${r.qty ? "" : "m"}">${fmtDate(r.date)} • ${esc(r.display)} <span class="hint">×${r.qty}</span></span><span>${money(r.total)}</span></div>`; });
+  flush();
+  return html + (rows.length ? `<div class="hint" style="margin:10px 14px">Итого по списку: ${money(rows.reduce((s, r) => s + r.total, 0))} BYN</div>` : '<div class="empty">Нет выплат</div>');
+}
+const FIELDS = [["ticker", "Тикер"], ["nominal", "Номинал, BYN"], ["rate", "Ставка дохода, %"], ["maturity", "Дата погашения"], ["last_coupon", "Предыдущий купон (дата)"], ["next_coupon", "Следующий купон (дата)"], ["coupon_amt", "Ближайший купон, BYN (0 — авто)"], ["purchase_dt", "Дата покупки"], ["purchase_px", "Цена покупки (чистая), BYN"], ["qty", "Кол-во, шт."], ["commission", "Комиссия всего, BYN"], ["target_ytm", "Целевая YTM, %"], ["tax", "Налог на купоны, %"], ["periods", "Выплат в год"]];
+function vCalc() {
+  const bonds = Object.entries(DB.templates || {}).filter(([, t]) => t.__type__ === "bond");
+  if (!calc) calc = Object.assign({ nominal: "200", rate: "15", commission: "1.03", target_ytm: "14.5", tax: "0", periods: "4", qty: "1", coupon_amt: "0", purchase_px: "200" }, refreshTemplateDates({ nominal: "200", rate: "15", periods: "4", last_coupon: fmtDate(addMonths(todayUTC(), -1)), next_coupon: fmtDate(addMonths(todayUTC(), 2)) }, todayUTC()), { maturity: fmtDate(addMonths(todayUTC(), 36)) });
+  return `<div class="card"><label>Шаблон (из данных ПК)</label><select onchange="pickTpl(this.value)"><option value="">— ввести вручную —</option>${bonds.map(([n]) => `<option>${esc(n)}</option>`).join("")}</select>
+  ${FIELDS.map(([k, l]) => `<label>${l}</label><input id="f_${k}" value="${esc(calc[k] ?? "")}" inputmode="${/date|maturity|coupon$|ticker/.test(k) && k !== "coupon_amt" ? "text" : "decimal"}" oninput="calc['${k}']=this.value;calcUpdate()">`).join("")}</div><div class="card" id="res"></div>`;
+}
+window.pickTpl = n => { if (!n) return; calc = refreshTemplateDates(DB.templates[n], todayUTC()); calc.commission = calc.commission || "1.03"; render(); };
+window.calcUpdate = () => {
+  const c = calc, m = bondMetrics({ nominal: num(c.nominal, 200), rate: num(c.rate) / 100, maturity: parseDate(c.maturity), lastCoupon: parseDate(c.last_coupon), nextCoupon: parseDate(c.next_coupon), couponAmt: num(c.coupon_amt), buyDate: parseDate(c.purchase_dt) || todayUTC(), price: num(c.purchase_px), qty: num(c.qty, 1), commission: num(c.commission), tax: num(c.tax) / 100, target: num(c.target_ytm, 14.5) / 100, ppy: num(c.periods, 4), method: "xirr" });
+  const R = (a, b, k = "") => `<div class="row"><span>${a}</span><span class="${k}">${b}</span></div>`, t = num(c.target_ytm, 14.5) / 100;
+  if (!m.ok) { $("#res").innerHTML = '<div class="empty">Проверьте даты (погашение позже покупки) и цену</div>'; return; }
+  const [ic, tx, ck] = m.signal;
+  $("#res").innerHTML = `<div class="sig ${ck}">${ic} ${tx}</div>` + R("НКД", money(m.nkd) + " (" + m.nkdDays + " дн.)") + R("Затраты на 1 шт.", money(m.unitCost)) + R("YTM годовая (XIRR)", pct(m.ytm), m.ytm >= t ? "g" : "r") + R("Простая (как на бирже)", pct(m.simple), "m") + R("Текущая доходность", pct(m.curYield)) + R("Справедливая цена", money(m.fair), "a") + R("Цена входа", money(m.entry), num(c.purchase_px) <= m.entry ? "g" : "r") + R("Прибыль до погашения", money(m.profitTotal, 1), cls(m.profitTotal)) + R("Срок, лет", m.years.toFixed(2)) + R("Доля НКД", pct(m.nkdPct), m.nkdPct > 0.03 ? "y" : "") +
+    `<div class="hint" style="margin-top:8px">Ближайшие купоны (на 1 шт.):<br>${m.schedule.slice(0, 5).map(([d, a]) => fmtDate(d) + " — " + a.toFixed(2)).join("<br>")}${m.schedule.length > 5 ? `<br>… всего ${m.schedule.length}, сумма ${m.couponsTotal.toFixed(2)}` : ""}</div>`;
+};
+function vData() {
+  return `<div class="card"><h3>Состояние</h3><div class="row"><span>Позиций</span><span>${A().length}</span></div><div class="row"><span>Предстоящих выплат</span><span>${UP().length}</span></div><div class="row"><span>Выплаченных</span><span>${PD().length}</span></div><div class="row"><span>Шаблонов</span><span>${Object.keys(DB.templates || {}).length}</span></div></div>
+  <div class="card"><h3>Загрузка данных</h3>${/^https?:$/.test(location.protocol) && location.hostname !== "" ? `<button class="btn pri" onclick="pull()">⬇ Загрузить с компьютера (Wi-Fi)</button><div class="hint">Работает, если страница открыта с адреса компьютера (см. «Данные → Телефон» в программе).</div>` : ""}
+  <button class="btn" onclick="$('#file').click()">📂 Загрузить из файла…</button><input id="file" type="file" accept=".json,application/json" multiple hidden onchange="fromFiles(this.files)">
+  <div class="hint">Выберите invest_snapshot.json (или portfolio/payments/templates.json) — например, из Dropbox.</div></div>
+  <div class="card"><h3>Прочее</h3><button class="btn" onclick="exportSnap()">📤 Сохранить копию данных</button><button class="btn" onclick="if(confirm('Удалить данные с телефона?')){DB=load.call(null);localStorage.removeItem(KEY);DB=load();render()}">🗑 Очистить</button>
+  <div class="hint">Данные меняются только в программе на компьютере. Здесь — просмотр и калькулятор.</div></div>`;
+}
+function merge(o) {
+  if (o.portfolio && o.payments) { DB.portfolio = o.portfolio; DB.payments = o.payments; DB.templates = o.templates || {}; DB.generated = o.generated || new Date().toISOString(); return true; }
+  if (Array.isArray(o.assets)) { DB.portfolio = o; return true; } if (o.upcoming || o.paid) { DB.payments = { upcoming: o.upcoming || [], paid: o.paid || [] }; return true; }
+  const v = Object.values(o); if (v.length && v.every(x => x && typeof x === "object" && "__type__" in x)) { DB.templates = o; return true; } return false;
+}
+window.fromFiles = async fs => { let n = 0; for (const f of fs) { try { if (merge(JSON.parse(await f.text()))) n++; } catch (e) { } } if (n) { DB.generated = DB.generated || new Date().toISOString(); save(); toast("Загружено файлов: " + n); } else toast("Файлы не распознаны"); render(); };
+window.pull = async () => { try { const t = new URLSearchParams(location.search).get("t") || prompt("Код доступа (показан в программе):"); const r = await fetch("api/data?t=" + encodeURIComponent(t || ""), { cache: "no-store" }); if (!r.ok) throw new Error(r.status === 403 ? "Неверный код" : "Ошибка " + r.status); merge(await r.json()); save(); toast("Данные загружены"); render(); } catch (e) { toast(String(e.message || e)); } };
+window.exportSnap = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.assign({ app: "InvestCalc" }, DB))], { type: "application/json" })); a.download = "invest_snapshot.json"; a.click(); };
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => { });
+render();
+if (new URLSearchParams(location.search).get("t") && /^https?:$/.test(location.protocol)) pull();
+</script>
+</body>
+</html>
