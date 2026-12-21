@@ -246,12 +246,12 @@ function directUrl(u) {
   let x; try { x = new URL(u); } catch (e) { return ""; }
   if (!/^https:$/.test(x.protocol) && x.hostname !== location.hostname) return "";
   const host = x.hostname.toLowerCase();
-  if (host === "www.dropbox.com" || host === "dropbox.com") {
-    x.hostname = "dl.dropboxusercontent.com";     // минуя страницу-обёртку Dropbox
-    x.searchParams.set("dl", "1");                // папка → ZIP, файл → сам файл
-  } else if (host === "dl.dropboxusercontent.com" || x.searchParams.has("dl")) {
+  // Dropbox: адрес оставляем на www.dropbox.com (подмена хоста ломает ссылки на папки),
+  // dl=1 заставляет отдать сам файл, а для папки — ZIP со всем содержимым.
+  if (host === "www.dropbox.com" || host === "dropbox.com" || host === "dl.dropboxusercontent.com") {
     if (x.searchParams.get("raw") === "1") x.searchParams.delete("dl");
     else x.searchParams.set("dl", "1");
+    x.hash = "";
   }
   return x.toString();
 }
@@ -304,6 +304,7 @@ window.cloudPull = async (silent) => {
     if (!r.ok) throw new Error(r.status === 404 ? "Данные не найдены (404)" : "Облако ответило " + r.status);
     const type = (r.headers.get("content-type") || "").toLowerCase();
     let items = [];
+    if (type.includes("text/html")) throw new Error("Dropbox вернул страницу, а не файл: проверьте, что доступ по ссылке открыт");
     if (type.includes("zip")) {
       const files = await unzip(await r.arrayBuffer());
       for (const [name, text] of Object.entries(files)) {
