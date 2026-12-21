@@ -147,7 +147,9 @@ const A = () => DB.portfolio.assets || [], UP = () => DB.payments.upcoming || []
 const TABS = [["dash", "📊", "Сводка"], ["port", "📁", "Портфель"], ["pay", "💰", "Выплаты"], ["calc", "🧮", "Калькулятор"], ["data", "⚙", "Данные"]];
 function render() {
   $("#nav").innerHTML = TABS.map(([k, i, t]) => `<button class="${k === tab ? "on" : ""}" onclick="go('${k}')"><span>${i}</span>${t}</button>`).join("");
-  $("#stamp").innerHTML = DB.generated ? `данные от<br>${esc(DB.generated.replace("T", " ").slice(0, 16))}` : "нет данных";
+  const cm = cloudMemo();
+  $("#stamp").innerHTML = (DB.generated ? `данные от<br>${esc(DB.generated.replace("T", " ").slice(0, 16))}` : "нет данных")
+    + (cm.at ? `<br><span style="color:var(--accent)">☁ ${esc(new Date(cm.at).toLocaleDateString("ru-RU"))}</span>` : "");
   $("#view").innerHTML = ({ dash: vDash, port: vPort, pay: vPay, calc: vCalc, data: vData })[tab]();
   if (tab === "calc") calcUpdate();
 }
@@ -216,6 +218,11 @@ function vData() {
   <div class="card"><h3>Загрузка данных</h3>${/^https?:$/.test(location.protocol) && location.hostname !== "" ? `<button class="btn pri" onclick="pull()">⬇ Загрузить с компьютера (Wi-Fi)</button><div class="hint">Работает, если страница открыта с адреса компьютера (см. «Данные → Телефон» в программе).</div>` : ""}
   <button class="btn" onclick="$('#file').click()">📂 Загрузить из файла…</button><input id="file" type="file" accept=".json,application/json" multiple hidden onchange="fromFiles(this.files)">
   <div class="hint">Выберите invest_snapshot.json (или portfolio/payments/templates.json) — например, из Dropbox.</div></div>
+  <div class="card"><h3>Ссылка на данные в Dropbox</h3>
+  <input id="cloud" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://www.dropbox.com/scl/fo/… или ссылка на файл" value="${esc(cloudLink())}">
+  <div style="margin-top:8px"><button class="btn pri" onclick="cloudSave()">💾 Сохранить ссылку</button><button class="btn" onclick="cloudPull()">⬇ Обновить из облака</button>${cloudLink() ? `<button class="btn" onclick="cloudForget()">✕ Убрать</button>` : ""}</div>
+  <div class="hint">${cloudMemo().at ? "последняя загрузка: " + esc(new Date(cloudMemo().at).toLocaleString("ru-RU")) : "ссылка запоминается на телефоне и обновляется при открытии"}</div>
+  <div class="hint">Подойдёт ссылка на папку Dropbox (придёт архивом и разберётся сама) или на файл invest_snapshot.json. Файл должен быть открыт по ссылке.</div></div>
   <div class="card"><h3>Прочее</h3><button class="btn" onclick="exportSnap()">📤 Сохранить копию данных</button><button class="btn" onclick="if(confirm('Удалить данные с телефона?')){DB=load.call(null);localStorage.removeItem(KEY);DB=load();render()}">🗑 Очистить</button>
   <div class="hint">Данные меняются только в программе на компьютере. Здесь — просмотр и калькулятор.</div></div>`;
 }
@@ -225,11 +232,113 @@ function merge(o) {
   const v = Object.values(o); if (v.length && v.every(x => x && typeof x === "object" && "__type__" in x)) { DB.templates = o; return true; } return false;
 }
 window.fromFiles = async fs => { let n = 0; for (const f of fs) { try { if (merge(JSON.parse(await f.text()))) n++; } catch (e) { } } if (n) { DB.generated = DB.generated || new Date().toISOString(); save(); toast("Загружено файлов: " + n); } else toast("Файлы не распознаны"); render(); };
+
+/* ───────── облако: ссылка на файл или папку Dropbox ───────── */
+const CLOUD_KEY = "invc.cloud", CLOUD_AT = "invc.cloud.at";
+const cloudLink = () => localStorage.getItem(CLOUD_KEY) || "";
+const cloudMemo = () => { try { return JSON.parse(localStorage.getItem(CLOUD_AT) || "{}") || {}; } catch (e) { return {}; } };
+
+/* Любая ссылка → адрес, по которому браузер получит сам файл (или ZIP папки). */
+function directUrl(u) {
+  u = String(u || "").trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  let x; try { x = new URL(u); } catch (e) { return ""; }
+  if (!/^https:$/.test(x.protocol) && x.hostname !== location.hostname) return "";
+  const host = x.hostname.toLowerCase();
+  if (host === "www.dropbox.com" || host === "dropbox.com") {
+    x.hostname = "dl.dropboxusercontent.com";     // минуя страницу-обёртку Dropbox
+    x.searchParams.set("dl", "1");                // папка → ZIP, файл → сам файл
+  } else if (host === "dl.dropboxusercontent.com" || x.searchParams.has("dl")) {
+    if (x.searchParams.get("raw") === "1") x.searchParams.delete("dl");
+    else x.searchParams.set("dl", "1");
+  }
+  return x.toString();
+}
+
+/* ZIP (папка Dropbox) → {имя: текст}. Без внешних библиотек: центральный каталог + DecompressionStream. */
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), out = {};
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("Ответ не похож на архив ZIP");
+  const count = dv.getUint16(eocd + 10, true), cdOff = dv.getUint32(eocd + 16, true);
+  let p = cdOff;
+  for (let k = 0; k < count; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true);
+    const commLen = dv.getUint16(p + 32, true), lho = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commLen;
+    if (name.endsWith("/")) continue;
+    const lNameLen = dv.getUint16(lho + 26, true), lExtra = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lNameLen + lExtra, data = u8.subarray(start, start + csize);
+    if (method === 0) out[name] = new TextDecoder().decode(data);
+    else if (method === 8) {
+      if (typeof DecompressionStream !== "function") throw new Error("Браузер не умеет распаковывать архив");
+      out[name] = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    }
+  }
+  return out;
+}
+
+window.cloudSave = () => {
+  const v = ($("#cloud") && $("#cloud").value || "").trim();
+  if (v) localStorage.setItem(CLOUD_KEY, v); else localStorage.removeItem(CLOUD_KEY);
+  toast(v ? "Ссылка сохранена — обновляю…" : "Ссылка убрана");
+  if (v) cloudPull();
+  else render();
+};
+window.cloudForget = () => { localStorage.removeItem(CLOUD_KEY); localStorage.removeItem(CLOUD_AT); toast("Ссылка убрана"); render(); };
+
+window.cloudPull = async (silent) => {
+  const link = cloudLink() || (($("#cloud") && $("#cloud").value) || "").trim();
+  if (!link) { if (!silent) toast("Сначала вставьте ссылку"); return; }
+  const url = directUrl(link);
+  if (!url) { if (!silent) toast("Это не похоже на интернет-ссылку"); return; }
+  try {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 404 ? "Данные не найдены (404)" : "Облако ответило " + r.status);
+    const type = (r.headers.get("content-type") || "").toLowerCase();
+    let items = [];
+    if (type.includes("zip")) {
+      const files = await unzip(await r.arrayBuffer());
+      for (const [name, text] of Object.entries(files)) {
+        if (!/\.json$/i.test(name)) continue;
+        try { items.push([name, JSON.parse(text)]); } catch (e) { }
+      }
+      if (!items.length) throw new Error("В папке нет файлов данных InvestCalc (.json)");
+    } else {
+      const text = await r.text();
+      let js; try { js = JSON.parse(text); }
+      catch (e) { throw new Error("По ссылке не файл данных — нужен invest_snapshot.json или папка с ним"); }
+      items = [["ссылка", js]];
+    }
+    let n = 0;
+    for (const [, js] of items) if (merge(js)) n++;
+    if (!n) throw new Error("В файлах нет данных InvestCalc");
+    save();
+    localStorage.setItem(CLOUD_AT, JSON.stringify({ at: new Date().toISOString(), files: items.length }));
+    toast("Из облака загружено: " + n);
+    render();
+  } catch (e) {
+    const msg = String(e.message || e);
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(msg) && !silent)
+      toast("Облако не отдало файл: браузер блокирует запрос между сайтами. Откройте ссылку в браузере и сохраните файл кнопкой «Из файла»");
+    else if (!silent) toast(msg);
+    else console.warn("cloud:", msg);
+  }
+};
+
 window.pull = async () => { try { const t = new URLSearchParams(location.search).get("t") || prompt("Код доступа (показан в программе):"); const r = await fetch("api/data?t=" + encodeURIComponent(t || ""), { cache: "no-store" }); if (!r.ok) throw new Error(r.status === 403 ? "Неверный код" : "Ошибка " + r.status); merge(await r.json()); save(); toast("Данные загружены"); render(); } catch (e) { toast(String(e.message || e)); } };
 window.exportSnap = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.assign({ app: "InvestCalc" }, DB))], { type: "application/json" })); a.download = "invest_snapshot.json"; a.click(); };
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => { });
 render();
 if (new URLSearchParams(location.search).get("t") && /^https?:$/.test(location.protocol)) pull();
+else if (/^https?:$/.test(location.protocol) && cloudLink()) cloudPull(true);   // тихое обновление из облака
 </script>
 </body>
 </html>
